@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universal Traders Calicut — Daily Daybook</title>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- jsPDF & autoTable for clean client-side A4 PDF export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-lg transition-all duration-200"></div>
+
+  <!-- Confirmation Modal (replaces alert/confirm) -->
+  <div id="confirmModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+    <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl animate-slide-in">
+      <h3 id="confirmTitle" class="text-lg font-bold text-slate-900">Confirm Action</h3>
+      <p id="confirmMessage" class="mt-2 text-sm text-slate-600"></p>
+      <div class="mt-6 flex justify-end gap-3">
+        <button id="confirmCancelBtn" type="button" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          Cancel
+        </button>
+        <button id="confirmOkBtn" type="button" class="rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entry Modal (Add / Edit Transaction) -->
+  <div id="entryModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+    <div class="w-full max-w-lg rounded-2xl bg-white p-5 sm:p-6 shadow-2xl animate-slide-in">
+      <div class="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+        <div>
+          <span id="modalTypeBadge" class="inline-flex items-center rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide"></span>
+          <h2 id="modalTitle" class="mt-2 text-xl font-bold text-slate-900">Add Transaction</h2>
+        </div>
+        <button id="closeEntryModalBtn" type="button" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close">
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <form id="entryForm" class="mt-5 space-y-4">
+        <!-- Amount Input -->
+        <div>
+          <label for="entryAmount" class="block text-sm font-semibold text-slate-700"><span id="entryAmountLabel">Amount</span> (₹) <span class="text-rose-500">*</span></label>
+          <div class="relative mt-1.5">
+            <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-lg font-bold text-slate-400">₹</span>
+            <input
+              id="entryAmount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              placeholder="0.00"
+              class="w-full rounded-xl border border-slate-300 bg-white py-3.5 pl-10 pr-4 text-xl font-bold text-slate-900 tabular-nums outline-none focus:border-brand-600 focus:ring-4 focus:ring-brand-100"
+            />
+          </div>
+          <p id="entryAmountError" class="mt-1 hidden text-xs font-medium text-rose-600">Please enter a valid positive amount.</p>
+        </div>
+
+        <!-- GPay Part (ONLY shown for Cash + GPay Sale) -->
+        <div id="gpayPartGroup" class="hidden">
+          <label for="entryGpayAmount" class="block text-sm font-semibold text-slate-700">GPay Received (₹) <span class="text-rose-500">*</span></label>
+          <input id="entryGpayAmount" type="number" step="0.01" min="0.01" placeholder="0.00" class="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-xl font-bold text-slate-900 tabular-nums outline-none focus:border-brand-600 focus:ring-4 focus:ring-brand-100" />
+          <p id="splitTotal" class="mt-2 text-sm font-bold text-teal-700">Total Sale: ₹0.00</p>
+        </div>
+
+        <!-- Description Input -->
+        <div>
+          <label for="entryDescription" class="block text-sm font-semibold text-slate-700">Description <span class="font-normal text-slate-400">(optional)</span></label>
+          <input
+            id="entryDescription"
+            type="text"
+            maxlength="80"
+            placeholder="e.g., Customer name or note"
+            class="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 outline-none focus:border-brand-600 focus:ring-4 focus:ring-brand-100"
+          />
+        </div>
+
+        <!-- Cash Effect Selector (ONLY shown for Other Income & Custom Entry) -->
+        <div id="cashEffectGroup" class="hidden rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <p class="text-sm font-semibold text-slate-800">How does this affect physical cash?</p>
+          <div class="mt-3 space-y-2.5">
+            <label class="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 hover:border-emerald-400">
+              <input type="radio" name="cashEffect" value="in" class="h-4 w-4 accent-emerald-600" />
+              <div>
+                <p class="text-sm font-semibold text-slate-900">Cash Received (Amount In only)</p>
+                <p class="text-xs text-slate-500">Increases physical cash in hand</p>
+              </div>
+            </label>
+            <label class="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 hover:border-rose-400">
+              <input type="radio" name="cashEffect" value="out" class="h-4 w-4 accent-rose-600" />
+              <div>
+                <p class="text-sm font-semibold text-slate-900">Cash Paid Out (Amount Out only)</p>
+                <p class="text-xs text-slate-500">Decreases physical cash in hand</p>
+              </div>
+            </label>
+            <label class="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 hover:border-blue-400">
+              <input type="radio" name="cashEffect" value="both" class="h-4 w-4 accent-blue-600" />
+              <div>
+                <p class="text-sm font-semibold text-slate-900">Non-Cash / Both Columns (In & Out)</p>
+                <p class="text-xs text-slate-500">Recorded in both columns; no change to physical cash</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Auto Column Rule Hint -->
+        <p id="autoRuleHint" class="rounded-lg bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-600"></p>
+
+        <!-- Modal Buttons -->
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-2">
+          <button id="cancelEntryBtn" type="button" class="w-full sm:w-auto rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            Cancel
+          </button>
+          <button id="saveEntryBtn" type="submit" class="w-full sm:w-auto rounded-xl bg-brand-600 px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60">
+            Save Transaction
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="bg-slate-900 text-white shadow-md">
+    <div class="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">UNIVERSAL TRADERS CALICUT</h1>
+        <p class="text-xs sm:text-sm font-medium text-slate-300">Daily Cash Daybook</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <label for="datePicker" class="text-xs font-semibold uppercase tracking-wider text-slate-300">Date</label>
+        <input
+          id="datePicker"
+          type="date"
+          class="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm font-semibold text-white outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600"
+        />
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6">
+
+    <!-- ==================== ENTRY VIEW ==================== -->
+    <div id="entryView" class="space-y-6">
+
+      <!-- Opening Balance & Live Physical Cash Card -->
+      <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Opening Balance</h2>
+              <p class="text-xs text-slate-500">Previous day's closing physical cash</p>
+            </div>
+            <button
+              id="carryForwardBtn"
+              type="button"
+              class="hidden rounded-lg border border-brand-600/30 bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100"
+            >
+              Carry Forward Previous Closing
+            </button>
+          </div>
+          <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div class="relative flex-1">
+              <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-lg font-bold text-slate-400">₹</span>
+              <input
+                id="openingBalanceInput"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                class="w-full rounded-xl border border-slate-300 bg-slate-50 py-3 pl-10 pr-4 text-xl font-bold text-slate-900 tabular-nums outline-none focus:border-brand-600 focus:bg-white focus:ring-4 focus:ring-brand-100"
+              />
+            </div>
+            <button
+              id="saveOpeningBalanceBtn"
+              type="button"
+              class="rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+            >
+              Save Balance
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Live Cash Preview -->
+        <div class="flex flex-col justify-between rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 p-5 text-white shadow-sm">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-emerald-100">Current Cash in Hand</span>
+            <span class="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold">Live</span>
+          </div>
+          <p id="liveCashPreview" class="mt-3 text-3xl font-extrabold tabular-nums">₹0.00</p>
+          <p id="liveEntryCount" class="mt-2 text-xs text-emerald-100">0 transactions recorded</p>
+        </div>
+      </section>
+
+      <!-- Large Action Buttons Section -->
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs">
+        <h2 class="text-base font-bold text-slate-900">Quick Add Transaction</h2>
+        <p class="mt-0.5 text-xs text-slate-500">Tap a button below — the Daybook automatically places it in the right column.</p>
+
+        <div class="mt-5 space-y-5">
+          <!-- Sales -->
+          <div>
+            <h3 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-emerald-700">Sales</h3>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <button type="button" data-type="cash_sale" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-emerald-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-emerald-700">
+                <span>Cash Sale</span>
+              </button>
+              <button type="button" data-type="credit_sale" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-sky-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-sky-700">
+                <span>Credit Sale</span>
+              </button>
+              <button type="button" data-type="gpay_sale" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-indigo-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-indigo-700">
+                <span>GPay Sale</span>
+              </button>
+              <button type="button" data-type="split_sale" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-teal-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-teal-700">
+                <span>Cash + GPay</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Advances -->
+          <div>
+            <h3 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-amber-700">Advances</h3>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button type="button" data-type="cash_advance" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-amber-500 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-amber-600">
+                <span>Cash Advance</span>
+              </button>
+              <button type="button" data-type="gpay_advance" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-violet-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-violet-700">
+                <span>GPay Advance</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Expenses -->
+          <div>
+            <h3 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-rose-700">Expenses</h3>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button type="button" data-type="cash_expense" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-rose-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-rose-700">
+                <span>Cash Expense</span>
+              </button>
+              <button type="button" data-type="cash_purchase" class="action-btn flex items-center justify-center gap-2.5 rounded-xl bg-orange-600 px-4 py-4 text-base font-bold text-white shadow-sm hover:bg-orange-700">
+                <span>Cash Purchase</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Other -->
+          <div>
+            <h3 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-600">Other</h3>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <button type="button" data-type="other_income" class="action-btn flex items-center justify-center gap-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-50 px-4 py-3.5 text-base font-bold text-emerald-800 hover:bg-emerald-100">
+                <span>Other Income</span>
+              </button>
+              <button type="button" data-type="other_expense" class="action-btn flex items-center justify-center gap-2.5 rounded-xl border-2 border-rose-600 bg-rose-50 px-4 py-3.5 text-base font-bold text-rose-800 hover:bg-rose-100">
+                <span>Other Expense</span>
+              </button>
+              <button type="button" data-type="custom_entry" class="action-btn flex items-center justify-center gap-2.5 rounded-xl border-2 border-slate-700 bg-slate-100 px-4 py-3.5 text-base font-bold text-slate-800 hover:bg-slate-200">
+                <span>Custom Entry</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Separate Sales Section (Hidden when no sales exist) -->
+      <section id="salesSummaryCard" class="hidden rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 shadow-xs">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-bold text-emerald-900">Sales Summary</h2>
+            <p class="text-xs text-emerald-700">Summary only — never counted again as a transaction</p>
+          </div>
+          <span class="rounded-full bg-emerald-200/80 px-3 py-1 text-xs font-bold text-emerald-900">Today's Sales</span>
+        </div>
+        <div class="mt-4 overflow-hidden rounded-xl border border-emerald-200 bg-white">
+          <table class="w-full text-sm">
+            <tbody class="divide-y divide-slate-100">
+              <tr>
+                <td class="px-4 py-2.5 font-medium text-slate-700">Cash Sale</td>
+                <td id="summaryCashSale" class="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">₹0.00</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2.5 font-medium text-slate-700">Credit Sale</td>
+                <td id="summaryCreditSale" class="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">₹0.00</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2.5 font-medium text-slate-700">GPay Sale</td>
+                <td id="summaryGpaySale" class="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">₹0.00</td>
+              </tr>
+              <tr class="bg-emerald-600 text-white">
+                <td class="px-4 py-3 font-bold">Total Sales</td>
+                <td id="summaryTotalSales" class="px-4 py-3 text-right text-base font-extrabold tabular-nums">₹0.00</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Live Transactions List -->
+      <section class="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Today's Entries</h2>
+            <p class="text-xs text-slate-500">Review, edit, or delete entries before clicking Ready</p>
+          </div>
+          <span id="entriesBadge" class="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">0</span>
+        </div>
+
+        <div id="emptyEntriesState" class="px-5 py-10 text-center">
+          <p class="text-sm font-semibold text-slate-600">No transactions added yet</p>
+          <p class="mt-1 text-xs text-slate-400">Tap any button above to record your first entry.</p>
+        </div>
+
+        <div id="entriesListContainer" class="divide-y divide-slate-100"></div>
+      </section>
+
+      <!-- Prominent Ready Button -->
+      <div class="pt-2">
+        <button
+          id="readyBtn"
+          type="button"
+          class="action-btn w-full rounded-2xl bg-slate-900 px-6 py-5 text-lg font-extrabold text-white shadow-lg hover:bg-slate-800 flex items-center justify-center gap-3"
+        >
+          <span>Ready — Generate Daybook</span>
+          <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================== REPORT VIEW ==================== -->
+    <div id="reportView" class="hidden space-y-6 animate-slide-in">
+      <!-- Report Action Bar -->
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <button
+          id="backToEditBtn"
+          type="button"
+          class="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-700 shadow-xs hover:bg-slate-50"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"/>
+          </svg>
+          <span>Back to Edit</span>
+        </button>
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <button
+            id="saveClosingBtn"
+            type="button"
+            class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-xs hover:bg-emerald-700"
+          >
+            <span>Save Closing Balance</span>
+          </button>
+          <button
+            id="downloadPdfBtn"
+            type="button"
+            class="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-sm font-bold text-white shadow-xs hover:bg-brand-700"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+            </svg>
+            <span>Download PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Report Card -->
+      <div class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-8 shadow-sm space-y-6">
+        <div class="border-b border-slate-200 pb-4 text-center">
+          <h2 class="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">UNIVERSAL TRADERS CALICUT</h2>
+          <p class="text-sm font-bold uppercase tracking-widest text-slate-500 mt-1">Daily Daybook</p>
+          <p id="reportDateDisplay" class="mt-2 inline-block rounded-full bg-slate-100 px-4 py-1 text-xs font-bold text-slate-700"></p>
+        </div>
+
+        <!-- Final Physical Cash in Hand Highlight Card -->
+        <div class="rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 p-6 text-white text-center shadow-md">
+          <p class="text-xs font-bold uppercase tracking-widest text-slate-300">Final Physical Cash in Hand</p>
+          <p id="reportFinalCash" class="mt-2 text-3xl sm:text-4xl font-extrabold text-emerald-400 tabular-nums">₹0.00</p>
+          <p id="reportCashFormula" class="mt-2 text-xs text-slate-300 tabular-nums">Total In − Total Out</p>
+        </div>
+
+        <!-- Report Sales Summary (Only if sales exist) -->
+        <div id="reportSalesSection" class="hidden">
+          <h3 class="mb-2.5 text-sm font-bold uppercase tracking-wider text-slate-700">Sales Summary</h3>
+          <div class="overflow-hidden rounded-xl border border-slate-200">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th class="px-4 py-2.5 text-left font-bold">Sales Type</th>
+                  <th class="px-4 py-2.5 text-right font-bold">Amount</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                <tr>
+                  <td class="px-4 py-2.5 text-slate-700">Cash Sale</td>
+                  <td id="reportCashSale" class="px-4 py-2.5 text-right font-semibold tabular-nums">₹0.00</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 text-slate-700">Credit Sale</td>
+                  <td id="reportCreditSale" class="px-4 py-2.5 text-right font-semibold tabular-nums">₹0.00</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 text-slate-700">GPay Sale</td>
+                  <td id="reportGpaySale" class="px-4 py-2.5 text-right font-semibold tabular-nums">₹0.00</td>
+                </tr>
+                <tr class="bg-emerald-50 font-bold text-emerald-900">
+                  <td class="px-4 py-3">Total Sales</td>
+                  <td id="reportTotalSales" class="px-4 py-3 text-right tabular-nums">₹0.00</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Three-Column Daybook Table -->
+        <div>
+          <h3 class="mb-2.5 text-sm font-bold uppercase tracking-wider text-slate-700">Three-Column Daybook</h3>
+          <div class="table-scroll overflow-x-auto rounded-xl border border-slate-200">
+            <table class="w-full min-w-[460px] text-sm">
+              <thead class="bg-slate-900 text-xs uppercase text-white">
+                <tr>
+                  <th class="px-4 py-3 text-left font-bold">Description</th>
+                  <th class="px-4 py-3 text-right font-bold">Amount In</th>
+                  <th class="px-4 py-3 text-right font-bold">Amount Out</th>
+                </tr>
+              </thead>
+              <tbody id="reportTableBody" class="divide-y divide-slate-100"></tbody>
+              <tfoot>
+                <tr class="bg-slate-100 text-sm font-extrabold text-slate-900">
+                  <td class="px-4 py-3.5">TOTAL</td>
+                  <td id="reportTotalIn" class="px-4 py-3.5 text-right text-emerald-700 tabular-nums">₹0.00</td>
+                  <td id="reportTotalOut" class="px-4 py-3.5 text-right text-rose-700 tabular-nums">₹0.00</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Subtle Footer with Demo / Reset Controls -->
+  <footer class="mt-8 border-t border-slate-200 bg-white py-5">
+    <div class="mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 px-4 text-xs text-slate-500 sm:flex-row sm:px-6">
+      <p>Universal Traders Calicut • All data saved locally in this browser</p>
+      <div class="flex items-center gap-4">
+        <button id="loadDemoBtn" type="button" class="font-semibold text-brand-600 hover:underline">
+          Load Sample Data
+        </button>
+        <button id="clearDayBtn" type="button" class="font-semibold text-rose-600 hover:underline">
+          Clear Day
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
